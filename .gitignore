@@ -1,0 +1,14 @@
+# Private / not for publication
+docs/
+slides/
+papers/
+
+# Large or generated
+data/
+outputs/
+.tmp/
+yolo11n-seg.pt
+__pycache__/
+*.pyc
+.pytest_cache/
+*.log

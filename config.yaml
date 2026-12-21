@@ -1,0 +1,137 @@
+# PBVS Multi-Color Cube Grasping & Sorting System Configuration (v2)
+# Refactored according to pbvs.md specification.
+
+system:
+  backend: "mock"             # "mock" | "isaaclab" | "real"
+  loop_mode: "async"          # "sync" | "async"
+  perception_hz: 20.0         # Target 15-30 Hz perception loop
+  control_hz: 80.0            # Target 50-100 Hz control loop (Panda interface 60-120 Hz)
+  compute_hardware: "RTX 3070"
+  seed: 42
+
+robot:
+  name: "Franka Emika Panda (7-DoF)"
+  dof: 7
+  control_mode: "task_space_velocity_pose_delta"
+  ik_backend: "dls"           # Isaac Lab DifferentialIKController (DLS) / standalone DLS IK
+  dls_lambda: 0.04            # Damping factor for Damped Least Squares IK
+  gripper_type: "parallel_jaw"
+  control_hz_range: [60.0, 120.0]
+  home_ee_pos: [0.45, 0.00, 0.30]
+  home_ee_yaw_rad: 0.0
+  home_joints_rad: [0.0, -0.785398, 0.0, -2.356194, 0.0, 1.570796, 0.785398]
+  joint_limits_lower_rad: [-2.8973, -1.7628, -2.8973, -3.0718, -2.8973, -0.0175, -2.8973]
+  joint_limits_upper_rad: [2.8973, 1.7628, 2.8973, -0.0698, 2.8973, 3.7525, 2.8973]
+  joint_vel_limits_rad_s: [2.1750, 2.1750, 2.1750, 2.1750, 2.6100, 2.6100, 2.6100]
+
+safety:
+  v_max_m_s: 0.25
+  a_max_m_s2: 1.50
+  yaw_rate_max_rad_s: 1.20
+  yaw_acc_max_rad_s2: 6.00
+  workspace_min_m: [0.22, -0.42, 0.015]
+  workspace_max_m: [0.75, 0.42, 0.620]
+  joint_limit_margin_rad: 0.035
+  perception_timeout_s: 0.50
+  comm_timeout_s: 0.25
+  require_human_confirmation_for_real: true
+  real_first_test_speed_scale: 0.25
+  calib_tolerance_mm: 5.0
+  calibration_file: "outputs/calibration/hand_eye_calib.json"
+
+camera:
+  name: "Isaac Lab Virtual Fixed RGB-D Camera"
+  mount_mode: "eye_to_hand"   # "eye_to_hand" | "eye_in_hand"
+  width: 640
+  height: 480
+  fps: 30.0
+  intrinsics:
+    fx: 600.0
+    fy: 600.0
+    cx: 320.0
+    cy: 240.0
+  # Extrinsics: Camera Optical Frame (C) -> Robot Base Frame (B): p_B = R_BC @ p_C + t_BC
+  R_BC:
+    - [0.0, -1.0, 0.0]
+    - [-1.0, 0.0, 0.0]
+    - [0.0, 0.0, -1.0]
+  t_BC: [0.50, 0.00, 0.85]
+  # Optional End-Effector (E) -> Camera (C) transform when mount_mode == "eye_in_hand"
+  T_EC:
+    - [0.0, -1.0, 0.0, 0.04]
+    - [1.0, 0.0, 0.0, 0.00]
+    - [0.0, 0.0, 1.0, -0.05]
+    - [0.0, 0.0, 0.0, 1.0]
+
+scene:
+  table_z_m: 0.0
+  cube_size_m: 0.05           # 50 mm cube side length
+  color_order: ["red", "green", "blue"]
+  target_zones:
+    red: [0.60, 0.15, 0.025]
+    green: [0.60, 0.00, 0.025]
+    blue: [0.60, -0.15, 0.025]
+  default_cubes:
+    - color: "red"
+      pos: [0.42, 0.14, 0.025]
+      yaw_rad: 0.25
+    - color: "green"
+      pos: [0.48, -0.02, 0.025]
+      yaw_rad: -0.35
+    - color: "blue"
+      pos: [0.43, -0.16, 0.025]
+      yaw_rad: 0.15
+  render_ee_occlusion: false  # Set true in closed-loop occlusion tests to render EE over camera
+
+vision:
+  mode: "yolo"                # "hsv" (baseline) | "yolo" (proposed default) | "foundationpose" (optional)
+  yolo_weights_path: "models/yolo_cube_seg.pt"
+  yolo_pretrained_arch: "yolo11n-seg.pt"
+  yolo_conf_threshold: 0.50
+  yolo_imgsz: 640
+  morph_kernel_size: 5
+  min_contour_area: 100.0
+  depth_patch_radius: 2       # 5x5 neighborhood valid depth median
+  top_surface_z_band_m: 0.012 # Band below top Z_B plateau to isolate top surface from side faces
+  hsv_ranges:
+    red:
+      - [[0, 100, 80], [12, 255, 255]]
+      - [[165, 100, 80], [180, 255, 255]]
+    green:
+      - [[38, 80, 70], [85, 255, 255]]
+    blue:
+      - [[98, 100, 70], [135, 255, 255]]
+
+estimator:
+  mode: "static_filter"       # "static_filter" (default for static cubes) | "cv_kf" (optional moving object extension)
+  filter_type: "median_lowpass" # "median" | "lowpass" | "median_lowpass"
+  window_size: 5
+  lowpass_alpha: 0.45
+  outlier_gate_m: 0.030
+  stability_std_max_m: 0.005
+  min_observations: 3
+  max_occlusion_time_s: 1.50
+  association_radius_m: 0.060
+
+controller:
+  mode: "nonlinear"           # "linear" (baseline) | "nonlinear" (proposed)
+  kp: 2.5                     # Proportional gain (1/s), shared and tuned fairly across linear & nonlinear
+  k_nl: 0.045                 # Nonlinear gain (m/s) in v = sat(Kp*e + K_nl*e/(||e||+delta), v_max)
+  delta: 0.015                # Smoothing radius (m); near 0 effective gain ~ Kp + K_nl/delta = 5.5 1/s
+  kp_yaw: 3.5                 # Yaw proportional gain (1/s)
+  v_max_m_s: 0.25             # Shared max linear speed (m/s)
+  a_max_m_s2: 1.50            # Shared max linear acceleration (m/s^2)
+  yaw_rate_max_rad_s: 1.20
+  pos_tolerance_m: 0.003      # Shared 3 mm convergence threshold
+  yaw_tolerance_rad: 0.035    # ~2.0 deg yaw alignment threshold
+  enable_velocity_feedforward: false # Only enabled in moving-object extension experiments
+
+fsm:
+  pre_grasp_offset_z_m: 0.10
+  lift_height_z_m: 0.15
+  zone_xy_align_threshold_m: 0.015
+  zone_verify_tolerance_m: 0.020
+  grasp_dwell_s: 0.10
+  release_dwell_s: 0.10
+  state_timeout_s: 12.0
+  max_retries: 2
